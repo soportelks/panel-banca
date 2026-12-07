@@ -31,14 +31,6 @@ export class SingleTabService {
     '/',
     '/home',
     '/login',
-    '/register',
-    '/phone-code',
-    '/photo',
-    '/datos-alta',
-    '/validacion',
-    '/recover-passw',
-    '/confirm-code',
-    '/changue-passwd',
   ];
 
   constructor(

@@ -12,7 +12,7 @@ import { UtilsService } from "src/app/services/utils.service";
 import { SpeiService } from "src/app/services/spei.service";
 import { Router } from "@angular/router";
 import { TesoreriaService } from "src/app/services/tesoreria.service";
-import { OtpServiceService } from "src/app/services/otp-service.service";
+import { CodigoSeguridadService } from "src/app/services/codigo-seguridad.service";
 
 
 @Component({
@@ -34,6 +34,8 @@ export class DispersionMasivaPagosPage implements OnInit {
   timeLeft: number = 120;
   alertInstance: HTMLIonAlertElement | null = null;
   incorrectMessage: string = '';
+  tokenSolicitudSeguridad: string = '';
+  tokenAutorizacionSeguridad: string = '';
   totalMontos: number = 0;
   montoComicion: number = 0;
   mostrarTotalMontos: boolean = false;
@@ -130,7 +132,7 @@ export class DispersionMasivaPagosPage implements OnInit {
     private loadingCtrl: LoadingController,
     private teso: TesoreriaService,
     private router: Router,
-    private otpService: OtpServiceService,
+    private codigoSeguridadService: CodigoSeguridadService,
   ) {
     const storedData = localStorage.getItem('datosCliente');
     if (storedData) {
@@ -542,6 +544,7 @@ export class DispersionMasivaPagosPage implements OnInit {
 
       const payload = {
         idempotencyKey,
+        tokenAutorizacion: this.tokenAutorizacionSeguridad,
         pago: pagosLimpios,
         cliente: {
           datos: {
@@ -595,14 +598,14 @@ export class DispersionMasivaPagosPage implements OnInit {
         );
       }
 
-    } catch (error) {
+    } catch (error: any) {
       if (loading) {
         await loading.dismiss();
         loading = null;
       }
       await this.presentAlertDetalle(
         "Error al procesar la dispersión",
-        "No se pudo completar la operación. Verifica tu conexión e inténtalo de nuevo; el control de duplicados evitará que se disperse dos veces el mismo lote."
+        error?.error?.mensaje || "No se pudo completar la operación. Verifica tu conexión e inténtalo de nuevo; el control de duplicados evitará que se disperse dos veces el mismo lote."
       );
     } finally {
       this.isProcessing = false;
@@ -1016,35 +1019,37 @@ export class DispersionMasivaPagosPage implements OnInit {
 
   sendOtp(email: string): Promise<boolean> {
     return new Promise(async (resolve) => {
-      const correo = (email || '').trim();
-      if (!correo) {
-        resolve(false);
-        return;
-      }
-
       this.message = 'Enviando código al correo...';
       this.incorrectMessage = '';
       const loading = await this.presentLoading('Enviando código de verificación...');
 
-      this.otpService.sendOtp(correo).subscribe(
-        async () => {
+      this.codigoSeguridadService.solicitarCodigo('DISPERSION_MASIVA').subscribe({
+        next: async (response) => {
           await loading.dismiss();
-          this.message = 'Código enviado al correo.';
-          this.resendDisabled = true;
-          this.timeLeft = 120;
-          this.startTimer();
-          this.openOtpModal(correo, resolve);
+          if (response.codigo === 0) {
+            this.tokenSolicitudSeguridad = response.tokenSolicitud || '';
+            this.message = 'Código enviado al correo.';
+            this.resendDisabled = true;
+            this.timeLeft = response.expiracionSegundos ? Math.floor(response.expiracionSegundos) : 120;
+            this.startTimer();
+            const destino = response.destinatarioEnmascarado || email;
+            this.openOtpModal(destino, resolve);
+          } else {
+            this.message = response.mensaje || 'Error al solicitar código de seguridad.';
+            await this.presentAlertDetalle('No se pudo enviar el código', this.message);
+            resolve(false);
+          }
         },
-        async () => {
+        error: async (err) => {
           await loading.dismiss();
           this.message = 'Error al enviar el código.';
           await this.presentAlertDetalle(
             'No se pudo enviar el código',
-            'Verifica tu conexión e inténtalo de nuevo. No se procesó ninguna dispersión.'
+            err?.error?.mensaje || 'Verifica tu conexión e inténtalo de nuevo. No se procesó ninguna dispersión.'
           );
           resolve(false);
         }
-      );
+      });
     });
   }
 
@@ -1112,29 +1117,44 @@ export class DispersionMasivaPagosPage implements OnInit {
     }
   }
 
-  verifyOtp(email: string, code: number) {
+  verifyOtp(_email: string, code: number) {
     return new Promise<boolean>((resolve) => {
-      if (email && code !== null && code !== undefined && `${code}`.trim() !== '') {
-        this.otpService.verifyOtp(email, code).subscribe(
-          valid => {
-            if (valid) {
+      if (code !== null && code !== undefined && `${code}`.trim() !== '') {
+        this.codigoSeguridadService.validarCodigo(
+          `${code}`.trim(),
+          'DISPERSION_MASIVA',
+          this.tokenSolicitudSeguridad
+        ).subscribe({
+          next: (res) => {
+            if (res.valido) {
+              this.tokenAutorizacionSeguridad = res.tokenAutorizacion || '';
               this.message = 'Código correcto. Autenticación exitosa.';
               clearInterval(this.timer);
               resolve(true);
             } else {
-              this.message = ' : Código incorrecto. Puedes intentarlo de nuevo.';
-              this.incorrectMessage = ' : Código incorrecto. Inténtalo nuevamente.';
+              this.message = ` : ${res.mensaje}`;
+              this.incorrectMessage = ` : ${res.mensaje}`;
+              if (res.codigo === 2) {
+                clearInterval(this.timer);
+                if (this.alertInstance) {
+                  this.alertInstance.dismiss();
+                }
+                this.presentAlert(res.mensaje);
+                resolve(false);
+                return;
+              }
               this.resendDisabled = false;
               this.updateAlertMessage();
               resolve(false);
             }
           },
-          () => {
-            this.incorrectMessage = ' : Error al validar el código. Inténtalo nuevamente.';
+          error: (err) => {
+            const msg = err?.error?.mensaje || 'Error al validar el código. Inténtalo nuevamente.';
+            this.incorrectMessage = ` : ${msg}`;
             this.updateAlertMessage();
             resolve(false);
           }
-        );
+        });
       } else {
         this.incorrectMessage = ' : Ingresa un código de verificación válido.';
         this.updateAlertMessage();

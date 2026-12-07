@@ -19,64 +19,10 @@ const routes: Routes = [
       import('./pages/login/login.module').then((m) => m.LoginPageModule),
   },
   {
-    path: 'register',
-    loadChildren: () =>
-      import('./pages/register/register.module').then(
-        (m) => m.RegisterPageModule
-      ),
-  },
-  {
-    path: 'phone-code',
-    loadChildren: () =>
-      import('./pages/phone-code/phone-code.module').then(
-        (m) => m.PhoneCodePageModule
-      ),
-  },
-  {
-    path: 'photo',
-    loadChildren: () =>
-      import('./pages/photo/photo.module').then((m) => m.PhotoPageModule),
-  },
-  {
-    path: 'datos-alta',
-    loadChildren: () =>
-      import('./pages/datos-alta/datos-alta.module').then(
-        (m) => m.DatosAltaPageModule
-      ),
-  },
-  {
-    path: 'validacion',
-    loadChildren: () =>
-      import('./pages/validacion/validacion.module').then(
-        (m) => m.ValidacionPageModule
-      ),
-  },
-  {
     path: 'inicio',
     canActivate: [AuthGuard],
     loadChildren: () =>
       import('./pages/inicio/inicio.module').then((m) => m.InicioPageModule),
-  },
-  {
-    path: 'recover-passw',
-    loadChildren: () =>
-      import('./pages/recover-passw/recover-passw.module').then(
-        (m) => m.RecoverPasswPageModule
-      ),
-  },
-  {
-    path: 'confirm-code',
-    loadChildren: () =>
-      import('./pages/confirm-code/confirm-code.module').then(
-        (m) => m.ConfirmCodePageModule
-      ),
-  },
-  {
-    path: 'changue-passwd',
-    loadChildren: () =>
-      import('./pages/changue-passwd/changue-passwd.module').then(
-        (m) => m.ChanguePasswdPageModule
-      ),
   },
   {
     path: 'ahorro',

@@ -7,6 +7,7 @@ import { tipopago } from 'src/app/catalogos/tipo_pago';
 import { tipo_traspasos } from 'src/app/catalogos/tipos_traspasos';
 import { SpeiService } from 'src/app/services/spei.service';
 import { TesoreriaService } from 'src/app/services/tesoreria.service';
+import { CodigoSeguridadService } from 'src/app/services/codigo-seguridad.service';
 import { environment } from 'src/environments/environment';
 
 @Component({
@@ -25,6 +26,12 @@ export class TraspasoPage implements OnInit {
   tiposTraspasosList = tipo_traspasos;
   tipoPagoList = tipopago;
   clientes: string | undefined;
+  timer: any;
+  timeLeft: number = 120;
+  alertInstance: HTMLIonAlertElement | null = null;
+  incorrectMessage: string = '';
+  tokenSolicitudSeguridad: string = '';
+  tokenAutorizacionSeguridad: string = '';
   datosSaldo: any = {
     codigo: 0,
     info: { saldo: 0 },
@@ -59,6 +66,7 @@ export class TraspasoPage implements OnInit {
     private cdr: ChangeDetectorRef,
     private teso: TesoreriaService,
     private router: Router,
+    private codigoSeguridadService: CodigoSeguridadService,
   ) {
     this.formOrden = this.formBuilder.group({
       tipos_traspaso: ['', Validators.required],
@@ -328,7 +336,6 @@ export class TraspasoPage implements OnInit {
   }
 
   async crudMovimientoTraspasoMismaCuentas() {
-    const loading = await this.presentLoading("Procesando pagos...");
     const tipoTraspaso = this.formOrden.get('tipos_traspaso')?.value;
     let claveTraspaso = "0002";
 
@@ -339,7 +346,6 @@ export class TraspasoPage implements OnInit {
     if (tipoTraspaso === '0002') {
       if (montoFormulario > saldoDisponibleMenor) {
         this.presentAlert("Saldo a la vista insuficiente para esta operación.");
-        await loading.dismiss();
         return;
       }
       claveTraspaso = "0003";
@@ -347,84 +353,39 @@ export class TraspasoPage implements OnInit {
 
     if (montoFormulario > saldoDisponibleVista) {
       this.presentAlert("Saldo a la vista insuficiente para esta operación.");
-      await loading.dismiss();
       return;
     }
 
-    const data = {
-      "cveCliente": this.ordenate.cveCliente,
-      "usuario": environment.usuarioTraspasos,
-      "cveSucursal": environment.cveSucursal,
-      "cveCaja": environment.cveCaja,
-      "movimientos": [
-        [
-          "03",
-          "02",
-          claveTraspaso,
-          montoFormulario,
-          null,
-          0,
-          null,
-          null,
-          null,
-          null,
-          this.fechaOperacion
-        ]
-      ]
-    };
+    const autorizado = await this.solicitarYValidarCodigoTraspaso();
+    if (!autorizado) {
+      return;
+    }
 
-    const dataResponse = {
-      "cveCliente": this.ordenate.cveCliente,
-      "usuario": environment.usuarioTraspasos,
-      "cveSucursal": environment.cveSucursal,
-      "cveCaja": environment.cveCaja,
-      "movimientos": [
-        [
-          "03",
-          "01",
-          tipoTraspaso,
-          montoFormulario,
-          null,
-          0,
-          null,
-          null,
-          null,
-          null,
-          this.fechaOperacion
-        ]
-      ]
+    const loading = await this.presentLoading("Procesando traspaso...");
+    const data = {
+      tokenAutorizacion: this.tokenAutorizacionSeguridad,
+      tipoCuentaOrigen: claveTraspaso,
+      tipoCuentaDestino: tipoTraspaso,
+      monto: montoFormulario
     };
 
     this.spei.crudMovimientoTraspaso(data).subscribe({
       next: async (response) => {
-        const resultadoStr = response.resultado.split(",")[0].trim();
-        const codigo = Number(resultadoStr);
-
-        if (codigo === 0) {
-          this.spei.crudMovimientoTraspaso(dataResponse).subscribe({
-            next: async () => {
-              await loading.dismiss(); // Cierra la alerta de carga
-              this.presentAlert(`Traspaso registrado con éxito`);
-              this.searchSaldoCliente();
-              this.searchSaldoClienteSocial();
-              this.formTraspaso.reset();
-              await loading.dismiss();
-            },
-            error: async () => {
-              await loading.dismiss(); // Cierra la alerta de carga en caso de error
-              this.presentAlert(`Error al registrar el Traspaso`);
-            }
-          });
+        await loading.dismiss();
+        if (response && response.codigo === 0) {
+          this.presentAlert('Traspaso registrado con éxito');
+          this.searchSaldoCliente();
+          this.searchSaldoClienteSocial();
+          this.formOrden.reset();
         } else {
-          await loading.dismiss();
-          this.presentAlert(`Error al realizar el traspaso`);
+          this.presentAlert(response?.error || response?.mensaje || 'Error al realizar el traspaso');
           this.searchSaldoCliente();
           this.searchSaldoClienteSocial();
         }
       },
-      error: async () => {
+      error: async (err) => {
         await loading.dismiss();
-        this.presentAlert(`Error al registrar el Traspaso`);
+        this.presentAlert(err?.error?.mensaje || err?.error?.error || 'Error al registrar el Traspaso');
       }
     });
   }
@@ -453,99 +414,182 @@ export class TraspasoPage implements OnInit {
   onSegmentChanged(event: any) { }
 
   async crudMovimientoTraspasoTerceros() {
-    const loading = await this.presentLoading("Procesando pagos...");
     const tipoTraspaso = this.formTraspaso.get('tipos_traspaso')?.value;
-
     const montoFormulario = parseFloat(this.formTraspaso.get('monto')?.value || "0");
     const saldoDisponibleVista = parseFloat(this.datosSaldo?.info?.saldo || "0");
 
+    if (!this.clientes) {
+      this.presentAlert("Ingresa una cuenta o clave válida del socio destino.");
+      return;
+    }
+
     if (montoFormulario > saldoDisponibleVista) {
       this.presentAlert("Saldo a la vista insuficiente para esta operación.");
-      await loading.dismiss();
       return;
     }
 
     if (this.ordenate.cveCliente === this.clientes) {
       this.presentAlert("No se puede realizar al mismo cliente de la cuenta");
-      await loading.dismiss();
       return;
     }
 
-    const data = {
-      "cveCliente": this.ordenate.cveCliente,
-      "usuario": environment.usuarioTraspasos,
-      "cveSucursal": environment.cveSucursal,
-      "cveCaja": environment.cveCaja,
-      "movimientos": [
-        [
-          "03",
-          "02",
-          "0002",
-          montoFormulario,
-          null,
-          0,
-          null,
-          null,
-          null,
-          null,
-          this.fechaOperacion
-        ]
-      ]
-    };
+    const autorizado = await this.solicitarYValidarCodigoTraspaso();
+    if (!autorizado) {
+      return;
+    }
 
-    const dataResponse = {
-      "cveCliente": this.clientes,
-      "usuario": environment.usuarioTraspasos,
-      "cveSucursal": environment.cveSucursal,
-      "cveCaja": environment.cveCaja,
-      "movimientos": [
-        [
-          "03",
-          "01",
-          tipoTraspaso,
-          montoFormulario,
-          null,
-          0,
-          null,
-          null,
-          null,
-          null,
-          this.fechaOperacion
-        ]
-      ]
+    const loading = await this.presentLoading("Procesando traspaso...");
+    const data = {
+      tokenAutorizacion: this.tokenAutorizacionSeguridad,
+      tipoCuentaOrigen: "0002",
+      tipoCuentaDestino: tipoTraspaso,
+      cveClienteDestino: this.clientes,
+      monto: montoFormulario
     };
 
     this.spei.crudMovimientoTraspaso(data).subscribe({
       next: async (response) => {
-        const resultadoStr = response.resultado.split(",")[0].trim();
-        const codigo = Number(resultadoStr);
-
-        if (codigo === 0) {
-          this.spei.crudMovimientoTraspaso(dataResponse).subscribe({
-            next: async () => {
-              await loading.dismiss();
-              this.presentAlert(`Traspaso registrado con éxito`);
-              this.searchSaldoCliente();
-              this.searchSaldoClienteSocial();
-              this.formOrden.reset();
-              await loading.dismiss();
-            },
-            error: async () => {
-              await loading.dismiss();
-              this.presentAlert(`Error al registrar el Traspaso`);
-            }
-          });
+        await loading.dismiss();
+        if (response && response.codigo === 0) {
+          this.presentAlert('Traspaso registrado con éxito');
+          this.searchSaldoCliente();
+          this.searchSaldoClienteSocial();
+          this.formTraspaso.reset();
         } else {
-          await loading.dismiss();
-          this.presentAlert(`Error al realizar el traspaso`);
+          this.presentAlert(response?.error || response?.mensaje || 'Error al realizar el traspaso');
           this.searchSaldoCliente();
           this.searchSaldoClienteSocial();
         }
       },
-      error: async () => {
+      error: async (err) => {
         await loading.dismiss();
-        this.presentAlert(`Error al registrar el Traspaso`);
+        this.presentAlert(err?.error?.mensaje || err?.error?.error || 'Error al registrar el Traspaso');
       }
+    });
+  }
+
+  private solicitarYValidarCodigoTraspaso(): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.incorrectMessage = '';
+      this.tokenSolicitudSeguridad = '';
+      this.tokenAutorizacionSeguridad = '';
+
+      this.codigoSeguridadService.solicitarCodigo('TRASPASO').subscribe({
+        next: (response) => {
+          if (response.codigo === 0) {
+            this.tokenSolicitudSeguridad = response.tokenSolicitud || '';
+            this.timeLeft = response.expiracionSegundos ? Math.floor(response.expiracionSegundos) : 120;
+            this.iniciarTemporizadorOtp();
+            const destino = response.destinatarioEnmascarado || 'tu correo registrado';
+            this.abrirModalOtpTraspaso(destino, resolve);
+          } else {
+            this.presentAlert(response.mensaje || 'Error al solicitar código de seguridad.');
+            resolve(false);
+          }
+        },
+        error: (err) => {
+          this.presentAlert(err?.error?.mensaje || 'Error al enviar el código de seguridad.');
+          resolve(false);
+        }
+      });
+    });
+  }
+
+  private iniciarTemporizadorOtp() {
+    clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      this.timeLeft--;
+      if (this.timeLeft <= 0) {
+        clearInterval(this.timer);
+      }
+      this.actualizarMensajeOtp();
+    }, 1000);
+  }
+
+  private async abrirModalOtpTraspaso(destino: string, resolve: (value: boolean) => void) {
+    this.alertInstance = await this.alertCtrl.create({
+      header: 'Autorización de Traspaso',
+      subHeader: `Código enviado a: ${destino}`,
+      backdropDismiss: false,
+      cssClass: 'otp-custom-alert',
+      message: `Tiempo restante: ${this.timeLeft} segundos`,
+      inputs: [
+        {
+          name: 'otpCode',
+          type: 'number',
+          placeholder: 'Código de 6 dígitos'
+        }
+      ],
+      buttons: [
+        {
+          text: 'Cancelar',
+          role: 'cancel',
+          handler: () => {
+            clearInterval(this.timer);
+            resolve(false);
+          }
+        },
+        {
+          text: 'Verificar',
+          handler: async (data) => {
+            const valido = await this.verificarCodigoTraspaso(data.otpCode);
+            if (valido) {
+              resolve(true);
+            }
+            return valido;
+          }
+        }
+      ]
+    });
+
+    await this.alertInstance.present();
+    this.actualizarMensajeOtp();
+  }
+
+  private actualizarMensajeOtp() {
+    if (this.alertInstance) {
+      this.alertInstance.message = `Tiempo restante: ${this.timeLeft} segundos`
+        + (this.incorrectMessage ? `${this.incorrectMessage}` : '');
+    }
+  }
+
+  private verificarCodigoTraspaso(code: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (code === null || code === undefined || `${code}`.trim() === '') {
+        this.incorrectMessage = ' : Ingresa un código de verificación válido.';
+        this.actualizarMensajeOtp();
+        resolve(false);
+        return;
+      }
+
+      this.codigoSeguridadService.validarCodigo(`${code}`.trim(), 'TRASPASO', this.tokenSolicitudSeguridad).subscribe({
+        next: (res) => {
+          if (res.valido) {
+            this.tokenAutorizacionSeguridad = res.tokenAutorizacion || '';
+            clearInterval(this.timer);
+            resolve(true);
+          } else {
+            this.incorrectMessage = ` : ${res.mensaje}`;
+            if (res.codigo === 2) {
+              clearInterval(this.timer);
+              if (this.alertInstance) {
+                this.alertInstance.dismiss();
+              }
+              this.presentAlert(res.mensaje);
+              resolve(false);
+              return;
+            }
+            this.actualizarMensajeOtp();
+            resolve(false);
+          }
+        },
+        error: (err) => {
+          const msg = err?.error?.mensaje || 'Error al validar el código. Inténtalo nuevamente.';
+          this.incorrectMessage = ` : ${msg}`;
+          this.actualizarMensajeOtp();
+          resolve(false);
+        }
+      });
     });
   }
 
