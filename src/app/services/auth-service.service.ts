@@ -20,6 +20,15 @@ export class AuthServiceService {
     return this.http.post(`${this.apiUrl}/login`, body);
   }
 
+  verificarLoginOtp(numero_telefono: string, codigoSeguridad: string, tokenSolicitud: string): Observable<any> {
+    const body = {
+      numero_telefono,
+      codigoSeguridad,
+      tokenSolicitud
+    };
+    return this.http.post(`${this.apiUrl}/login/verificar-otp`, body);
+  }
+
   logout(): Observable<any> {
     let headers = new HttpHeaders({
       'Content-Type': 'application/json',

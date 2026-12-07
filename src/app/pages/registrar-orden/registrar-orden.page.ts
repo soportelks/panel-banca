@@ -319,6 +319,11 @@ export class RegistrarOrdenPage implements AfterViewInit {
 
     if (!formData.monto.includes('.')) {
       formData.monto += '.00';
+    } else {
+      const partes = formData.monto.split('.');
+      if (partes[1]?.length === 1) {
+        formData.monto += '0';
+      }
     }
 
     const montoFormulario = parseFloat(formData.monto);
@@ -420,7 +425,8 @@ export class RegistrarOrdenPage implements AfterViewInit {
           }
         },
         error: (error) => {
-          this.presentAlert(`Error al procesar el pago: ${error.message || 'Error desconocido'}`);
+          const msgError = error?.error?.mensaje || error.message || 'Error desconocido';
+          this.presentAlert(`Error al procesar el pago: ${msgError}`);
           this.finalizarProgreso();
         }
       });

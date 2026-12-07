@@ -28,15 +28,7 @@ export class AppComponent implements OnDestroy {
     '',
     '/',
     '/home',
-    '/login',
-    '/register',
-    '/phone-code',
-    '/photo',
-    '/datos-alta',
-    '/validacion',
-    '/recover-passw',
-    '/confirm-code',
-    '/changue-passwd'
+    '/login'
   ];
 
   constructor(
@@ -123,7 +115,7 @@ export class AppComponent implements OnDestroy {
   // Acción cuando el usuario está inactivo
   async handleInactivity() {
     const currentRoute = this.router.url;
-    const excludedRoutes = ['/home', '/login', '/register', '/datos-alta', '/photo', '/validacion', '/'];
+    const excludedRoutes = ['/home', '/login', '/'];
 
     if (excludedRoutes.includes(currentRoute)) {
       return;

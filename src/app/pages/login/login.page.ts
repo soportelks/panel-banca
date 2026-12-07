@@ -10,7 +10,6 @@ import {
 } from '@angular/forms';
 import { NavigationExtras, Router } from '@angular/router';
 import { AlertController, IonicSafeString, NavController } from '@ionic/angular';
-import { OtpServiceService } from 'src/app/services/otp-service.service';
 import { AuthServiceService } from 'src/app/services/auth-service.service';
 
 /**
@@ -35,6 +34,8 @@ export class LoginPage {
   timeLeft: number = 120;
   alertInstance: HTMLIonAlertElement | null = null;
   incorrectMessage: string = '';
+  tokenSolicitudLogin: string = '';
+  telefonoPendiente: string = '';
 
   /**
    * Validacion para los campos
@@ -55,7 +56,6 @@ export class LoginPage {
     private http: HttpClient,
     private router: Router,
     private alertController: AlertController,
-    private otpService: OtpServiceService,
     private authService: AuthServiceService,
     private navCtrl: NavController
   ) {
@@ -94,32 +94,28 @@ export class LoginPage {
 
     this.authService.login(telCliente, contrasenaCliente).subscribe({
       next: async (resp: any) => {
-        if (resp.codigo === 0) {
-          const usuario = resp.info.usuario;
-          const token = resp.info.token;
+        if (resp.codigo === 0 && resp.requiereOtp && resp.info?.tokenSolicitud) {
+          this.telefonoPendiente = telCliente.trim();
+          this.tokenSolicitudLogin = resp.info.tokenSolicitud;
 
-          localStorage.setItem('token', token);
-          localStorage.setItem('datosCliente', JSON.stringify(usuario));
-
-          if (!usuario.correo_electronico) {
-            const alert = await this.alertController.create({
-              header: 'Correo no registrado',
-              message: 'Tu cuenta no tiene un correo electrónico registrado, no es posible enviar el código de verificación.',
-              buttons: ['OK']
-            });
-            await alert.present();
-            this.cerrarSesion();
-            return;
-          }
-
-          const otpVerified = await this.sendOtp(usuario.correo_electronico.trim());
+          const otpVerified = await this.esperarOtpLogin(
+            resp.info.destinatarioEnmascarado || '',
+            resp.info.expiracionSegundos
+          );
 
           if (!otpVerified) {
-            this.cerrarSesion();
+            this.telefonoPendiente = '';
+            this.tokenSolicitudLogin = '';
+            this.limpiarSesionLocal();
             return;
           }
+          this.formCliente.reset();
           this.navCtrl.navigateRoot(['/inicio'], { replaceUrl: true });
-
+        } else if (resp.codigo === 0 && resp.info?.token) {
+          localStorage.setItem('token', resp.info.token);
+          localStorage.setItem('datosCliente', JSON.stringify(resp.info.usuario));
+          this.formCliente.reset();
+          this.navCtrl.navigateRoot(['/inicio'], { replaceUrl: true });
         } else {
           const alert = await this.alertController.create({
             message: resp.mensaje || 'Teléfono o contraseña incorrectos',
@@ -127,17 +123,14 @@ export class LoginPage {
           });
           await alert.present();
         }
-
-        this.formCliente.reset();
       },
       error: async (err) => {
         const alert = await this.alertController.create({
-          message: err.error.mensaje,
+          message: err?.error?.mensaje || 'Teléfono o contraseña incorrectos',
           buttons: ['OK']
         });
         await alert.present();
       }
-
     });
   }
 
@@ -157,36 +150,14 @@ export class LoginPage {
     });
   }
 
-  sendOtp(email: string): Promise<boolean> {
+  esperarOtpLogin(destinoEnmascarado: string, expiracionSegundos?: number): Promise<boolean> {
     return new Promise((resolve) => {
-      const correo = (email || '').trim();
-      if (correo) {
-        // Mostrar mensaje de envío antes de hacer la petición
-        this.message = 'Enviando código al correo...';
-        this.incorrectMessage = '';
-
-        this.otpService.sendOtp(correo).subscribe(
-          () => {
-            this.message = 'Código enviado al correo.';
-            this.resendDisabled = true;
-            this.timeLeft = 120;
-            this.startTimer();
-            this.openOtpModal(correo, resolve);
-          },
-          async () => {
-            this.message = 'Error al enviar el código.';
-            const alert = await this.alertController.create({
-              header: 'Error',
-              message: 'No fue posible enviar el código de verificación. Inténtalo de nuevo.',
-              buttons: ['OK']
-            });
-            await alert.present();
-            resolve(false);
-          }
-        );
-      } else {
-        resolve(false);
-      }
+      this.message = 'Código enviado al correo.';
+      this.incorrectMessage = '';
+      this.resendDisabled = true;
+      this.timeLeft = expiracionSegundos ? Math.floor(expiracionSegundos) : 120;
+      this.startTimer();
+      this.openOtpModal(destinoEnmascarado, resolve);
     });
   }
 
@@ -281,29 +252,41 @@ export class LoginPage {
     }
   }
 
-  verifyOtp(email: string, code: number) {
+  verifyOtp(_email: string, code: number) {
     return new Promise<boolean>((resolve) => {
-      if (email && code !== null && code !== undefined && `${code}`.trim() !== '') {
-        this.otpService.verifyOtp(email, code).subscribe(
-          valid => {
-            if (valid) {
+      if (code !== null && code !== undefined && `${code}`.trim() !== '') {
+        this.authService.verificarLoginOtp(
+          this.telefonoPendiente,
+          `${code}`.trim(),
+          this.tokenSolicitudLogin
+        ).subscribe({
+          next: (res) => {
+            if (res.valido && res.info?.token) {
+              localStorage.setItem('token', res.info.token);
+              localStorage.setItem('datosCliente', JSON.stringify(res.info.usuario));
               this.message = 'Código correcto. Autenticación exitosa.';
               clearInterval(this.timer);
               resolve(true);
             } else {
-              this.message = 'Código incorrecto. Puedes intentarlo de nuevo.';
-              this.incorrectMessage = 'Código incorrecto. Inténtalo nuevamente.';
+              this.message = res.mensaje || 'Código incorrecto. Puedes intentarlo de nuevo.';
+              this.incorrectMessage = res.mensaje || 'Código incorrecto. Inténtalo nuevamente.';
+              if (res.codigo === 2 && this.alertInstance) {
+                clearInterval(this.timer);
+                this.alertInstance.dismiss();
+                resolve(false);
+                return;
+              }
               this.resendDisabled = false;
               this.updateAlertMessage();
               resolve(false);
             }
           },
-          () => {
-            this.incorrectMessage = 'Error al validar el código. Inténtalo nuevamente.';
+          error: (err) => {
+            this.incorrectMessage = err?.error?.mensaje || 'Error al validar el código. Inténtalo nuevamente.';
             this.updateAlertMessage();
             resolve(false);
           }
-        );
+        });
       } else {
         this.incorrectMessage = 'Ingresa un código de verificación válido.';
         this.updateAlertMessage();
